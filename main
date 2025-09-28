@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ứng dụng Ghi chú Đơn giản</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📝</text></svg>">
+    
+    <!-- Tích hợp Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tích hợp thư viện icon Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(to right, #8e2de2, #4a00e0);
+        }
+        .note-item {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen">
+    <div class="w-full max-w-lg mx-auto p-6 md:p-8 rounded-2xl shadow-2xl text-white">
+        <div class="flex items-center justify-center mb-6">
+            <i data-lucide="notebook-pen" class="w-10 h-10 mr-3"></i>
+            <h1 class="text-3xl font-bold">Ghi chú của tôi</h1>
+        </div>
+
+        <!-- Phần nhập liệu -->
+        <div class="flex space-x-2 mb-6">
+            <input type="text" id="note-input" placeholder="Viết một ghi chú mới..." class="flex-grow p-3 rounded-lg border-2 border-transparent focus:border-white focus:outline-none bg-white/20 placeholder-gray-300 transition-all duration-300">
+            <button id="add-note-button" class="bg-green-500 hover:bg-green-600 text-white font-bold p-3 rounded-lg transition-all duration-300 flex items-center justify-center">
+                <i data-lucide="plus" class="w-6 h-6"></i>
+            </button>
+        </div>
+
+        <!-- Trạng thái -->
+        <div id="status" class="text-center text-gray-300 mb-4">Đang tải ghi chú...</div>
+
+        <!-- Danh sách ghi chú -->
+        <div id="notes-list" class="space-y-3">
+            <!-- Ghi chú sẽ được chèn vào đây bằng JavaScript -->
+        </div>
+    </div>
+
+    <!-- Tích hợp Firebase SDK -->
+    <script type="module">
+        // Import các hàm cần thiết từ Firebase SDK
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, doc, deleteDoc, serverTimestamp, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Cấu hình và Khởi tạo Firebase ---
+        // Các biến này sẽ được cung cấp tự động trong môi trường Canvas
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // --- Lấy các phần tử HTML ---
+        const noteInput = document.getElementById('note-input');
+        const addNoteButton = document.getElementById('add-note-button');
+        const notesList = document.getElementById('notes-list');
+        const statusDiv = document.getElementById('status');
+        
+        lucide.createIcons(); // Kích hoạt icon
+
+        // --- Hàm chính để chạy ứng dụng ---
+        async function main() {
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    // Người dùng đã đăng nhập, bây giờ chúng ta có thể tương tác với database
+                    statusDiv.textContent = `Đã đăng nhập với User ID: ${user.uid.substring(0, 8)}...`;
+                    
+                    // Tạo một tham chiếu đến collection 'notes' của người dùng
+                    // Dữ liệu của mỗi người dùng được lưu riêng tư
+                    const notesCollectionRef = collection(db, 'artifacts', appId, 'users', user.uid, 'notes');
+
+                    // Lắng nghe và hiển thị ghi chú
+                    listenForNotes(notesCollectionRef);
+
+                    // Gán sự kiện cho nút "Thêm"
+                    addNoteButton.onclick = () => addNote(notesCollectionRef, noteInput.value);
+                    noteInput.onkeyup = (event) => {
+                        if (event.key === 'Enter') addNote(notesCollectionRef, noteInput.value);
+                    };
+
+                } else {
+                    statusDiv.textContent = 'Đang đăng nhập...';
+                }
+            });
+
+            // Đăng nhập người dùng
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Lỗi đăng nhập:", error);
+                statusDiv.textContent = "Lỗi đăng nhập. Vui lòng làm mới trang.";
+            }
+        }
+
+        // --- Hàm lắng nghe và hiển thị ghi chú (READ) ---
+        function listenForNotes(notesCollectionRef) {
+            // Sắp xếp các ghi chú theo thời gian tạo, mới nhất lên đầu
+            const notesQuery = query(notesCollectionRef, orderBy('createdAt', 'desc'));
+
+            // onSnapshot sẽ tự động cập nhật giao diện khi có thay đổi trong database
+            onSnapshot(notesQuery, (snapshot) => {
+                notesList.innerHTML = ''; // Xóa danh sách cũ
+                if (snapshot.empty) {
+                    statusDiv.textContent = 'Chưa có ghi chú nào. Hãy thêm một cái!';
+                } else {
+                    statusDiv.textContent = '';
+                }
+
+                snapshot.forEach(doc => {
+                    const noteData = doc.data();
+                    const noteElement = document.createElement('div');
+                    noteElement.className = 'note-item p-4 rounded-lg flex justify-between items-center animate-fade-in';
+                    
+                    const noteText = document.createElement('p');
+                    noteText.textContent = noteData.text;
+                    noteText.className = 'flex-grow';
+
+                    const deleteButton = document.createElement('button');
+                    deleteButton.className = 'text-red-400 hover:text-red-300 ml-4';
+                    deleteButton.innerHTML = `<i data-lucide="trash-2" class="w-5 h-5"></i>`;
+                    deleteButton.onclick = () => deleteNote(notesCollectionRef, doc.id);
+
+                    noteElement.appendChild(noteText);
+                    noteElement.appendChild(deleteButton);
+                    notesList.appendChild(noteElement);
+                });
+                lucide.createIcons(); // Cần gọi lại để vẽ icon xóa
+            });
+        }
+
+        // --- Hàm thêm ghi chú mới (CREATE) ---
+        async function addNote(notesCollectionRef, text) {
+            const noteText = text.trim();
+            if (noteText === '') {
+                alert("Vui lòng nhập nội dung ghi chú!");
+                return;
+            }
+
+            try {
+                await addDoc(notesCollectionRef, {
+                    text: noteText,
+                    createdAt: serverTimestamp() // Ghi lại thời gian tạo trên server
+                });
+                noteInput.value = ''; // Xóa nội dung trong ô input
+            } catch (error) {
+                console.error("Lỗi khi thêm ghi chú: ", error);
+                alert("Đã xảy ra lỗi khi thêm ghi chú.");
+            }
+        }
+
+        // --- Hàm xóa ghi chú (DELETE) ---
+        async function deleteNote(notesCollectionRef, docId) {
+            if (!confirm("Bạn có chắc chắn muốn xóa ghi chú này không?")) {
+                return;
+            }
+            
+            try {
+                const docRef = doc(notesCollectionRef, docId);
+                await deleteDoc(docRef);
+            } catch (error) {
+                console.error("Lỗi khi xóa ghi chú: ", error);
+                alert("Đã xảy ra lỗi khi xóa ghi chú.");
+            }
+        }
+
+        // Bắt đầu chạy ứng dụng
+        main();
+    </script>
+</body>
+</html>
+
+
