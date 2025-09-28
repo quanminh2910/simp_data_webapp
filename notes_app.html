@@ -51,42 +51,68 @@
     <script type="module">
         // Import các hàm cần thiết từ Firebase SDK
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, addDoc, onSnapshot, query, doc, deleteDoc, serverTimestamp, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // --- Cấu hình và Khởi tạo Firebase ---
-        // Các biến này sẽ được cung cấp tự động trong môi trường Canvas
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
-        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        // #######################################################################
+        // ## QUAN TRỌNG: BẠN CẦN THAY THẾ CẤU HÌNH DƯỚI ĐÂY                ##
+        // #######################################################################
+        //
+        // Lỗi "Firebase config is not set" xảy ra vì ứng dụng không biết
+        // cách kết nối đến cơ sở dữ liệu của bạn.
+        //
+        // ĐỂ SỬA LỖI:
+        // 1. Truy cập https://console.firebase.google.com/ và tạo một dự án mới.
+        // 2. Kích hoạt Authentication (Anonymous) và Firestore (Test mode).
+        // 3. Trong phần Cài đặt dự án (Project settings), tạo một ứng dụng Web.
+        // 4. Sao chép đối tượng `firebaseConfig` mà Firebase cung cấp.
+        // 5. Dán nó vào đây, thay thế hoàn toàn khối mã bên dưới.
+        //
+        const firebaseConfig = {
+            apiKey: "YOUR_API_KEY",
+            authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+            projectId: "YOUR_PROJECT_ID",
+            storageBucket: "YOUR_PROJECT_ID.appspot.com",
+            messagingSenderId: "YOUR_SENDER_ID",
+            appId: "YOUR_APP_ID"
+        };
 
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-
-        // --- Lấy các phần tử HTML ---
         const noteInput = document.getElementById('note-input');
         const addNoteButton = document.getElementById('add-note-button');
         const notesList = document.getElementById('notes-list');
         const statusDiv = document.getElementById('status');
-        
+
+        // Kiểm tra xem người dùng đã điền thông tin chưa
+        if (firebaseConfig.apiKey === "YOUR_API_KEY" || firebaseConfig.projectId === "YOUR_PROJECT_ID") {
+            statusDiv.innerHTML = `
+                <p class="font-bold text-red-400 text-lg">LỖI CÀI ĐẶT FIREBASE</p>
+                <p class="text-sm mt-2">Bạn cần thêm thông tin cấu hình Firebase vào tệp HTML để ứng dụng hoạt động. Vui lòng làm theo hướng dẫn trong phần bình luận của mã nguồn.</p>
+            `;
+            // Vô hiệu hóa phần nhập liệu để tránh nhầm lẫn
+            noteInput.disabled = true;
+            addNoteButton.disabled = true;
+            addNoteButton.classList.add('bg-gray-500', 'cursor-not-allowed');
+            throw new Error("Firebase config is not set. Please follow the instructions in the code comments.");
+        }
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = firebaseConfig.projectId; // Sử dụng projectId làm appId
+
         lucide.createIcons(); // Kích hoạt icon
 
         // --- Hàm chính để chạy ứng dụng ---
         async function main() {
             onAuthStateChanged(auth, (user) => {
                 if (user) {
-                    // Người dùng đã đăng nhập, bây giờ chúng ta có thể tương tác với database
-                    statusDiv.textContent = `Đã đăng nhập với User ID: ${user.uid.substring(0, 8)}...`;
+                    statusDiv.textContent = `Đã đăng nhập ẩn danh.`;
                     
-                    // Tạo một tham chiếu đến collection 'notes' của người dùng
-                    // Dữ liệu của mỗi người dùng được lưu riêng tư
                     const notesCollectionRef = collection(db, 'artifacts', appId, 'users', user.uid, 'notes');
 
-                    // Lắng nghe và hiển thị ghi chú
                     listenForNotes(notesCollectionRef);
 
-                    // Gán sự kiện cho nút "Thêm"
                     addNoteButton.onclick = () => addNote(notesCollectionRef, noteInput.value);
                     noteInput.onkeyup = (event) => {
                         if (event.key === 'Enter') addNote(notesCollectionRef, noteInput.value);
@@ -97,27 +123,20 @@
                 }
             });
 
-            // Đăng nhập người dùng
             try {
-                if (initialAuthToken) {
-                    await signInWithCustomToken(auth, initialAuthToken);
-                } else {
-                    await signInAnonymously(auth);
-                }
+                await signInAnonymously(auth);
             } catch (error) {
                 console.error("Lỗi đăng nhập:", error);
-                statusDiv.textContent = "Lỗi đăng nhập. Vui lòng làm mới trang.";
+                statusDiv.textContent = "Lỗi đăng nhập. Vui lòng kiểm tra cấu hình Firebase và làm mới trang.";
             }
         }
 
         // --- Hàm lắng nghe và hiển thị ghi chú (READ) ---
         function listenForNotes(notesCollectionRef) {
-            // Sắp xếp các ghi chú theo thời gian tạo, mới nhất lên đầu
             const notesQuery = query(notesCollectionRef, orderBy('createdAt', 'desc'));
 
-            // onSnapshot sẽ tự động cập nhật giao diện khi có thay đổi trong database
             onSnapshot(notesQuery, (snapshot) => {
-                notesList.innerHTML = ''; // Xóa danh sách cũ
+                notesList.innerHTML = ''; 
                 if (snapshot.empty) {
                     statusDiv.textContent = 'Chưa có ghi chú nào. Hãy thêm một cái!';
                 } else {
@@ -127,7 +146,7 @@
                 snapshot.forEach(doc => {
                     const noteData = doc.data();
                     const noteElement = document.createElement('div');
-                    noteElement.className = 'note-item p-4 rounded-lg flex justify-between items-center animate-fade-in';
+                    noteElement.className = 'note-item p-4 rounded-lg flex justify-between items-center';
                     
                     const noteText = document.createElement('p');
                     noteText.textContent = noteData.text;
@@ -142,7 +161,10 @@
                     noteElement.appendChild(deleteButton);
                     notesList.appendChild(noteElement);
                 });
-                lucide.createIcons(); // Cần gọi lại để vẽ icon xóa
+                lucide.createIcons(); 
+            }, (error) => {
+                console.error("Lỗi khi lấy ghi chú: ", error);
+                statusDiv.textContent = "Lỗi khi tải ghi chú. Hãy kiểm tra cài đặt Firestore Rules.";
             });
         }
 
@@ -150,19 +172,20 @@
         async function addNote(notesCollectionRef, text) {
             const noteText = text.trim();
             if (noteText === '') {
-                alert("Vui lòng nhập nội dung ghi chú!");
+                noteInput.classList.add('border-red-400');
+                setTimeout(() => noteInput.classList.remove('border-red-400'), 2000);
                 return;
             }
 
             try {
                 await addDoc(notesCollectionRef, {
                     text: noteText,
-                    createdAt: serverTimestamp() // Ghi lại thời gian tạo trên server
+                    createdAt: serverTimestamp() 
                 });
-                noteInput.value = ''; // Xóa nội dung trong ô input
+                noteInput.value = ''; 
             } catch (error) {
                 console.error("Lỗi khi thêm ghi chú: ", error);
-                alert("Đã xảy ra lỗi khi thêm ghi chú.");
+                statusDiv.textContent = "Lỗi khi thêm ghi chú. Vui lòng thử lại.";
             }
         }
 
@@ -177,7 +200,7 @@
                 await deleteDoc(docRef);
             } catch (error) {
                 console.error("Lỗi khi xóa ghi chú: ", error);
-                alert("Đã xảy ra lỗi khi xóa ghi chú.");
+                statusDiv.textContent = "Lỗi khi xóa ghi chú. Vui lòng thử lại.";
             }
         }
 
@@ -186,5 +209,4 @@
     </script>
 </body>
 </html>
-
 
